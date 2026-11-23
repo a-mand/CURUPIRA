@@ -182,7 +182,7 @@ def simular(estrategia, dados, eventos, mr_de, h_teste, modelo, theta0, ref, arg
     return registros, alarmes, lora_up, lora_down, backhaul
 
 
-def metricas(registros, alarmes, eventos, mr_de, papel, h_teste, sd_temp, lora_up, lora_down, backhaul):
+def metricas(registros, alarmes, eventos, mr_de, papel, h_teste, sd_temp, lora_up, lora_down, backhaul, args_tol=1.0):
     df = pd.DataFrame(registros, columns=["no", "hora", "erro"])
     df["erro_c"] = df["erro"] * sd_temp
     df["mr"] = df["no"].map(mr_de)
@@ -195,16 +195,22 @@ def metricas(registros, alarmes, eventos, mr_de, papel, h_teste, sd_temp, lora_u
             em_ev |= ms & (df["hora"].values >= ev[0]) & (df["hora"].values < ev[1])
             inicio_ev |= ms & (df["hora"].values >= ev[0]) & (df["hora"].values < ev[0] + 72 + 7 * 24)
     rmse = lambda e: float(np.sqrt(np.mean(e ** 2))) if len(e) else np.nan
-    atrasos, falsos = [], 0
+    atrasos, falsos, detectados, n_ev = [], 0, 0, 0
     for s, ev in eventos.items():
         a = np.array(alarmes[s])
         if ev:
+            n_ev += 1
+            detectados += int(np.any((a >= ev[0]) & (a < ev[1])))
             depois = a[a >= ev[0]]
             atrasos.append((depois[0] - ev[0]) if len(depois) else np.nan)
             falsos += int(np.sum(a < ev[0]))
         else:
             falsos += len(a)
     out = {
+        # "acerto": % das previsões com erro de até 1 °C (fácil de interpretar)
+        "acerto_evento_%": 100 * float(np.mean(np.abs(df.loc[em_ev, "erro_c"].values) <= args_tol)),
+        "acerto_fora_%": 100 * float(np.mean(np.abs(df.loc[df.papel == "fora", "erro_c"].values) <= args_tol)),
+        "eventos_detectados_%": 100 * detectados / max(n_ev, 1),
         "rmse_evento_C": rmse(df.loc[em_ev, "erro_c"].values),
         "rmse_epicentro_C": rmse(df.loc[em_ev & (df.papel == "epicentro"), "erro_c"].values),
         "rmse_vizinhas_C": rmse(df.loc[em_ev & (df.papel == "vizinha"), "erro_c"].values),
@@ -240,6 +246,7 @@ def main():
     ap.add_argument("--dias_alerta", type=int, default=10)
     ap.add_argument("--ph_delta", type=float, default=0.05)
     ap.add_argument("--ph_lambda", type=float, default=8.0)
+    ap.add_argument("--tolerancia", type=float, default=1.0, help="erro máximo (°C) para contar como acerto")
     ap.add_argument("--saida", default="resultados")
     args = ap.parse_args()
     os.makedirs(args.saida, exist_ok=True)
@@ -254,7 +261,7 @@ def main():
                   f"parâmetros ({modelo.n_params * 4 / 1024:.1f} kB em float32)")
         for est in ESTRATEGIAS:
             reg, alarmes, lu, ld, bh = simular(est, dados, eventos, mr_de, h_teste, modelo, theta0, ref, args, seed)
-            m, por_mr = metricas(reg, alarmes, eventos, mr_de, papel, h_teste, norm.sd[0], lu, ld, bh)
+            m, por_mr = metricas(reg, alarmes, eventos, mr_de, papel, h_teste, norm.sd[0], lu, ld, bh, args.tolerancia)
             linhas.append({"seed": seed, "estrategia": est, **m})
             linhas_mr += [{"seed": seed, "estrategia": est, "microrregiao": k, "papel": papel[k], "rmse_C": v}
                           for k, v in por_mr.items()]
@@ -269,7 +276,7 @@ def main():
         .to_csv(f"{args.saida}/por_microrregiao.csv")
 
     from scipy import stats
-    cols = ["rmse_evento_C", "rmse_epicentro_C", "rmse_vizinhas_C", "rmse_vizinhas_inicio_C",
+    cols = ["acerto_evento_%", "acerto_fora_%", "eventos_detectados_%", "rmse_evento_C", "rmse_epicentro_C", "rmse_vizinhas_C", "rmse_vizinhas_inicio_C",
             "rmse_fora_C", "kB_lora_up", "kB_backhaul", "atraso_deteccao_h", "falsos_alarmes"]
     resumo = []
     for est in ESTRATEGIAS:

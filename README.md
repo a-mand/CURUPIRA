@@ -83,6 +83,8 @@ Saídas na pasta `resultados/`:
 
 | Coluna | Significado |
 |---|---|
+| `acerto_evento_%` / `acerto_fora_%` | % das previsões com erro de até 1 °C (mude com `--tolerancia 2`) — a "acurácia" do modelo |
+| `eventos_detectados_%` | % das estações atingidas cujo detector disparou durante o evento |
 | `rmse_epicentro_C` / `rmse_vizinhas_C` | erro durante o evento em cada grupo de microrregiões |
 | `rmse_vizinhas_inicio_C` | erro nas vizinhas nos primeiros ~10 dias de evento (mede o "aviso antecipado") |
 | `rmse_fora_C` | erro nas microrregiões fora do evento (a proposta não pode piorá-las) |
