@@ -119,17 +119,19 @@ def ler_inmet_csv(caminho):
 # 3) Janelas deslizantes: últimas W horas -> temperatura daqui a H horas
 # ---------------------------------------------------------------------------
 class Normalizador:
+    """Padroniza as variáveis presentes nos dados (temp sempre na 1ª coluna)."""
     def fit(self, dfs):
-        allv = np.concatenate([d[FEATURES].values for d in dfs])
+        self.cols = [c for c in FEATURES if c in dfs[0].columns]
+        allv = np.concatenate([d[self.cols].values for d in dfs])
         self.mu, self.sd = allv.mean(0), allv.std(0) + 1e-6
         return self
 
     def transform(self, df):
-        return (df[FEATURES].values - self.mu) / self.sd
+        return (df[self.cols].values - self.mu) / self.sd
 
 
 def janelas(df, norm, W=12, H=3):
-    """Monta X (W horas x 3 variáveis + seno/cosseno da hora) e y (temp. em t+H, normalizada)."""
+    """Monta X (W horas x variáveis + seno/cosseno da hora) e y (temp. em t+H, normalizada)."""
     z = norm.transform(df)
     hora = df["hora"].values
     n = len(df) - W - H + 1

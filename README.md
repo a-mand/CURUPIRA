@@ -7,6 +7,48 @@ microrregiões**, com atualizações quantizadas:
 ```
 estação (ESP32) --LoRa--> agregador da microrregião (gateway) --backhaul--> servidor estadual
 ```
+
+> ⚠️ Os dados padrão são **sintéticos** e servem para testar o código. Os resultados
+> do artigo devem vir dos dados reais do INMET (seção 4).
+
+## 0. Cenário padrão: malha calibrada nos dados reais (Tailândia-PA)
+
+Desde a versão de 26/11, o cenário padrão (`--cenario tailandia`) usa a série real do
+DTPro em Tailândia-PA (`dados/Dados_Tailandia.xlsx`, 671 horas, 09/04–07/05/2026) para
+calibrar o gerador. O que é real e o que é simulado:
+
+| Vem dos dados reais | É hipótese da simulação |
+|---|---|
+| ciclo diário médio de temperatura e umidade | posição dos 24 nós (3 células LoRa de ~8 km de raio) |
+| persistência e intensidade do ruído (AR(1): φ ≈ 0,89) | perfis de microclima: urbano, pastagem, borda de floresta, várzea |
+| relação temperatura × umidade (r = −0,97) | variação sazonal lenta (±0,8 °C) |
+| saturação do sensor de umidade (máx. 99,6%) | evento de calor/seca: +3 °C, frente avançando ~2 km/dia |
+
+```
+Célula Oeste (epicentro) → Célula Centro (vizinha) → Célula Leste (fora do evento)
+        a frente de calor/seca entra pelo oeste e para antes do leste
+```
+
+As variáveis do modelo agora são só **temperatura e umidade** (as que existem na planilha).
+O cenário antigo, com 6 microrregiões e dados 100% sintéticos, continua disponível:
+`python run_experiment.py --cenario microrregioes`.
+
+Novos parâmetros:
+
+| Parâmetro | O que faz | Padrão |
+|---|---|---|
+| `--cenario` | `tailandia` ou `microrregioes` | tailandia |
+| `--dados` | planilha real usada na calibração | dados/Dados_Tailandia.xlsx |
+| `--nos_por_celula` | nós em cada célula LoRa | 8 |
+| `--velocidade` | velocidade da frente do evento (km/dia) | 2 |
+| `--delta_t` | anomalia máxima de temperatura do evento (°C) | 3 |
+
+Para conferir a calibração (figuras para o artigo/REO):
+
+```bash
+python figuras_calibracao.py     # gera resultados/calibracao.png, malha.png e calibracao.csv
+```
+
 ## 1. Instalação
 
 ```bash
@@ -86,3 +128,39 @@ Saídas na pasta `resultados/`:
 | `rmse_fora_C` | erro nas microrregiões fora do evento (a proposta não pode piorá-las) |
 | `kB_lora_up` / `kB_backhaul` | tráfego no rádio LoRa e entre gateways e o servidor |
 
+## 4. Usar dados reais do INMET
+
+1. Baixe os arquivos anuais das estações automáticas do Pará em
+   https://portal.inmet.gov.br/dadoshistoricos (um ZIP por ano).
+2. Leia cada estação com `ler_inmet_csv()` em `curupira/data.py`, depois concatene os anos.
+   Confira os nomes das colunas com um arquivo real, porque eles mudam um pouco entre anos.
+3. Em `run_experiment.py → preparar()`, troque `gerar_microrregioes(...)` por:
+   `estacoes {id: DataFrame}`, `mr_de {id: microrregião}` (pela tabela de municípios do IBGE)
+   e `eventos {id: (início, fim)}`, com as janelas do evento (ex.: seca de set.–nov./2023)
+   definidas por um critério objetivo, como o percentil 95 de temperatura.
+4. Use **divisão temporal**: treino em 2015–2022, teste em 2023–2024. Nunca embaralhe dados do futuro no treino.
+
+## 5. Próximos passos para o artigo
+
+| Etapa | O que fazer |
+|---|---|
+| Detector | comparar Page-Hinkley com ADWIN e KSWIN (`pip install river`, função `detector_river`) |
+| Sensibilidade | variar `--alpha`, `--w_max`, `--bits` (32, 8, 4, 2), `--K`, `--mistura`, `--dias_alerta` e `--estacoes_por_mr` |
+| Microrregiões | usar as 22 microrregiões do Pará (ou as 21 regiões imediatas do IBGE 2017) e justificar a escolha no artigo |
+| Flower | portar `treino_local` para um `flwr.client.NumPyClient` e `agregar` para uma `Strategy` própria |
+| TinyML | refazer o modelo em PyTorch/TensorFlow, converter para TFLite int8 e medir no ESP32-S3 (M1) |
+| Rede | levar o tamanho das mensagens (`kB_upload`) para o NS-3 (módulo LoRaWAN) e medir PDR e energia (M5) |
+
+### Sugestão de figuras e tabelas do artigo
+
+1. Arquitetura (já está no projeto)
+2. RMSE diário no epicentro e nas vizinhas (`curva_rmse.png`)
+3. Mapa das microrregiões com o RMSE de cada uma (`por_microrregiao.csv`)
+4. Tabela de RMSE (epicentro, vizinhas, fora) × kB LoRa × kB backhaul, por estratégia
+5. Trade-off entre bits de quantização e RMSE (rodar com `--bits 32 8 4 2`)
+6. Atraso de detecção e falsos alarmes por detector
+
+## 6. Reprodutibilidade
+
+- Toda execução usa sementes fixas (`--seeds N` roda as sementes 0 a N−1).
+- Salve o `resultados.csv` de cada experimento no repositório. Ele é a evidência (E05) do REO.

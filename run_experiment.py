@@ -1,4 +1,8 @@
-"""Experimento principal do CURUPIRA (simulação) com aprendizado federado hierárquico por microrregiões.
+"""Experimento principal do CURUPIRA-FL (simulação) com aprendizado federado hierárquico.
+
+Cenário padrão (--cenario tailandia): malha microclimática calibrada na série real do
+DTPro em Tailândia-PA, com 3 células LoRa (Oeste, Centro, Leste) e uma frente de
+calor/seca que se desloca de oeste para leste. Cenário antigo: --cenario microrregioes.
 
 Arquitetura em dois níveis:
   estação (ESP32)  --LoRa-->  agregador da microrregião (gateway)  --backhaul-->  servidor estadual
@@ -23,6 +27,7 @@ import numpy as np
 import pandas as pd
 
 from curupira.data import gerar_microrregioes, Normalizador, janelas
+from curupira.malha import calibrar, gerar_malha
 from curupira.model import MLP
 from curupira.drift import PageHinkley
 from curupira.fl import quantizar, agregar, peso_severidade, treino_local
@@ -39,9 +44,20 @@ CONFIG = {
 ESTRATEGIAS = ["B1_estatico", "B2_local"] + list(CONFIG)
 
 
+_CALIB = {}
+
+
 def preparar(seed, args):
-    estacoes, eventos, mr_de, papel = gerar_microrregioes(
-        estacoes_por_mr=args.estacoes_por_mr, dias=args.dias, inicio_teste=args.inicio_teste, seed=seed)
+    if args.cenario == "tailandia":
+        if args.dados not in _CALIB:
+            _CALIB[args.dados] = calibrar(args.dados)
+        estacoes, eventos, mr_de, papel, _ = gerar_malha(
+            _CALIB[args.dados], nos_por_celula=args.nos_por_celula, dias=args.dias,
+            inicio_teste=args.inicio_teste, seed=seed, velocidade_km_dia=args.velocidade,
+            delta_t=args.delta_t)
+    else:
+        estacoes, eventos, mr_de, papel = gerar_microrregioes(
+            estacoes_por_mr=args.estacoes_por_mr, dias=args.dias, inicio_teste=args.inicio_teste, seed=seed)
     h_teste = args.inicio_teste * 24
     norm = Normalizador().fit([df.iloc[:h_teste] for df in estacoes.values()])
     dados = {s: janelas(df, norm, W=args.W, H=args.H) for s, df in estacoes.items()}
@@ -227,6 +243,12 @@ def metricas(registros, alarmes, eventos, mr_de, papel, h_teste, sd_temp, lora_u
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--seeds", type=int, default=5)
+    ap.add_argument("--cenario", choices=["tailandia", "microrregioes"], default="tailandia",
+                    help="tailandia = malha calibrada nos dados reais do DTPro; microrregioes = cenário antigo")
+    ap.add_argument("--dados", default="dados/Dados_Tailandia.xlsx", help="planilha real usada na calibração")
+    ap.add_argument("--nos_por_celula", type=int, default=8)
+    ap.add_argument("--velocidade", type=float, default=2.0, help="velocidade da frente do evento (km/dia)")
+    ap.add_argument("--delta_t", type=float, default=3.0, help="anomalia máxima de temperatura do evento (°C)")
     ap.add_argument("--estacoes_por_mr", type=int, default=4)
     ap.add_argument("--dias", type=int, default=420)
     ap.add_argument("--inicio_teste", type=int, default=300)
@@ -257,7 +279,8 @@ def main():
         dados, eventos, mr_de, papel, norm, h_teste = preparar(seed, args)
         modelo, theta0, ref = pre_treino(dados, h_teste, args, seed)
         if seed == 0:
-            print(f"{len(dados)} estações em {len(papel)} microrregiões; modelo com {modelo.n_params} "
+            grupo = "células" if args.cenario == "tailandia" else "microrregiões"
+            print(f"{len(dados)} estações em {len(papel)} {grupo}; modelo com {modelo.n_params} "
                   f"parâmetros ({modelo.n_params * 4 / 1024:.1f} kB em float32)")
         for est in ESTRATEGIAS:
             reg, alarmes, lu, ld, bh = simular(est, dados, eventos, mr_de, h_teste, modelo, theta0, ref, args, seed)
@@ -316,12 +339,13 @@ def main():
             df["dia"] = (df.hora - h_teste) // 24
             g = df.groupby("dia")["erro"].apply(lambda e: np.sqrt(np.mean((e * norm.sd[0]) ** 2)))
             ax.plot(g.index, g.values, label=est, lw=2.2 if est == "Proposta" else 1.1)
-        ev = [eventos[s] for s in nos_alvo]
+        ev = [eventos[s] for s in nos_alvo if eventos[s]]
         ax.axvspan((min(e[0] for e in ev) - h_teste) / 24, (max(e[1] for e in ev) - h_teste) / 24,
                    color="orange", alpha=0.15, label="evento extremo")
         mrs = sorted({mr_de[s] for s in nos_alvo})
-        ax.set_title(f"Microrregiões {alvo}s ({', '.join(mrs)})" if alvo == "vizinha"
-                     else f"Microrregiões do epicentro ({', '.join(mrs)})", fontsize=10)
+        grupo = "Célula" if args.cenario == "tailandia" else "Microrregiões"
+        ax.set_title(f"{grupo} vizinha ({', '.join(mrs)})" if alvo == "vizinha"
+                     else f"{grupo} do epicentro ({', '.join(mrs)})", fontsize=10)
         ax.set_xlabel("dia do período de teste"); ax.grid(alpha=.3)
     axs[0].set_ylabel("RMSE diário (°C)"); axs[1].legend(fontsize=8)
     fig.tight_layout(); fig.savefig(f"{args.saida}/curva_rmse.png", dpi=150)
