@@ -1,166 +1,372 @@
-# CURUPIRA: simulação em Python
+# CURUPIRA: aprendizado federado para previsão climática e detecção de drift
 
-Código das simulações do projeto: estações IoT que preveem o clima, detectam o drift
-de um evento extremo e aprendem juntas por **aprendizado federado hierárquico por
-microrregiões**, com atualizações quantizadas:
+O CURUPIRA é uma simulação em Python de uma rede de sensores climáticos baseada em
+nós IoT que prevê a temperatura, detecta mudanças no ambiente e atualiza seus
+modelos por aprendizado federado hierárquico.
 
+A arquitetura representada pelo projeto é:
+
+```text
+estação/ESP32 --LoRa--> gateway da célula --backhaul--> servidor estadual
 ```
-estação (ESP32) --LoRa--> agregador da microrregião (gateway) --backhaul--> servidor estadual
-```
 
-> ⚠️ Os dados padrão são **sintéticos** e servem para testar o código. Os resultados
-> do artigo devem vir dos dados reais do INMET (seção 4).
+Cada estação usa uma pequena rede neural para prever a temperatura três horas à
+frente. Quando o erro observado começa a aumentar, o detector local identifica a
+possibilidade de desvio de conceito. Neste caso, a estação participa da atualização
+federada da sua região e pode contribuir com uma agregação estadual.
 
-## 0. Cenário padrão: malha calibrada nos dados reais (Tailândia-PA)
+> Os dados padrão são sintéticos. Uma série local pode ser usada para calibrar o
+> gerador e produzir um cenário mais próximo de uma região real.
 
-Desde a versão de 26/11, o cenário padrão (`--cenario tailandia`) usa a série real do
-DTPro em Tailândia-PA (`dados/Dados_Tailandia.xlsx`, 671 horas, 09/04–07/05/2026) para
-calibrar o gerador. O que é real e o que é simulado:
+## Objetivo da simulação
 
-| Vem dos dados reais | É hipótese da simulação |
+O experimento compara estratégias que respondem de formas diferentes a um evento
+extremo de calor e seca:
+
+- manter um modelo estático;
+- treinar cada estação localmente;
+- usar FedAvg plano;
+- usar FedAvg hierárquico;
+- usar detecção de drift, peso por severidade e quantização.
+
+As três operações principais são:
+
+1. **Previsão:** cada estação prevê a temperatura horária.
+2. **Detecção:** o Page-Hinkley monitora o erro absoluto e sinaliza drift.
+3. **Aprendizado:** os modelos são agregados por célula e depois pelo servidor estadual.
+
+## Cenário padrão: malha calibrada
+
+O cenário padrão (`--cenario tailandia`) usa o arquivo
+`dados/Dados_Tailandia.xlsx` para estimar características da série observada.
+O arquivo contém 671 registros horários, de 09/04/2026 a 07/05/2026.
+
+O que é extraído da série:
+
+| Característica real | Uso na simulação |
 |---|---|
-| ciclo diário médio de temperatura e umidade | posição dos 24 nós (3 células LoRa de ~8 km de raio) |
-| persistência e intensidade do ruído (AR(1): φ ≈ 0,89) | perfis de microclima: urbano, pastagem, borda de floresta, várzea |
-| relação temperatura × umidade (r = −0,97) | variação sazonal lenta (±0,8 °C) |
-| saturação do sensor de umidade (máx. 99,6%) | evento de calor/seca: +3 °C, frente avançando ~2 km/dia |
+| Perfil médio horário de temperatura | ciclo diário de temperatura |
+| Perfil médio horário de umidade | ciclo diário de umidade |
+| Persistência temporal da temperatura | ruído AR(1) |
+| Intensidade do ruído | variações horárias |
+| Relação entre temperatura e umidade | geração conjunta das duas variáveis |
+| Valores extremos e saturação | limites dos sensores simulados |
 
+Os seguintes elementos são hipóteses da simulação:
+
+- três células LoRa de aproximadamente 8 km de raio;
+- 24 nós distribuídos entre as células;
+- perfis urbanos, rurais e de vegetação;
+- frente de calor/seca avançando de oeste para leste;
+- intensidade máxima de +3 °C e queda de umidade de 5 pontos percentuais.
+
+```text
+Célula Oeste (epicentro)
+        ↓
+Célula Centro (vizinha)
+        ↓
+Célula Leste (fora do evento)
 ```
-Célula Oeste (epicentro) → Célula Centro (vizinha) → Célula Leste (fora do evento)
-        a frente de calor/seca entra pelo oeste e para antes do leste
-```
 
-As variáveis do modelo agora são só **temperatura e umidade** (as que existem na planilha).
-O cenário antigo, com 6 microrregiões e dados 100% sintéticos, continua disponível:
-`python run_experiment.py --cenario microrregioes`.
+A frente entra pelo Oeste, atinge o Centro mais tarde e não alcança o Leste.
 
-Novos parâmetros:
-
-| Parâmetro | O que faz | Padrão |
-|---|---|---|
-| `--cenario` | `tailandia` ou `microrregioes` | tailandia |
-| `--dados` | planilha real usada na calibração | dados/Dados_Tailandia.xlsx |
-| `--nos_por_celula` | nós em cada célula LoRa | 8 |
-| `--velocidade` | velocidade da frente do evento (km/dia) | 2 |
-| `--delta_t` | anomalia máxima de temperatura do evento (°C) | 3 |
-
-Para conferir a calibração (figuras para o artigo/REO):
+O cenário antigo continua disponível com seis microrregiões sintéticas:
 
 ```bash
-python figuras_calibracao.py     # gera resultados/calibracao.png, malha.png e calibracao.csv
+python run_experiment.py --cenario microrregioes
 ```
 
-## 1. Instalação
+## Instalação
+
+Requisitos recomendados:
+
+- Python 3.10 ou superior;
+- pip;
+- ambiente virtual opcional, mas recomendado.
+
+No Linux:
 
 ```bash
+cd CURUPIRA
 python -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
 ```
 
-## 2. Rodar
+No Windows PowerShell:
+
+```powershell
+cd CURUPIRA
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+```
+
+As principais dependências são NumPy, Pandas, SciPy, Matplotlib e OpenPyXL.
+
+## Executando o experimento
+
+Na pasta `CURUPIRA`, execute:
 
 ```bash
-python run_experiment.py --seeds 10              # ~1,5 min
-python run_experiment.py --seeds 10 --bits 4     # quantização de 4 bits
-python run_experiment.py --seeds 10 --K 7        # rodada estadual semanal
-python run_experiment.py --estacoes_por_mr 8     # mais estações por microrregião
+python run_experiment.py
 ```
 
-Saídas na pasta `resultados/`:
+Essa execução usa os valores padrão: cenário da Tailândia, cinco sementes e
+oitenta atualizações quantizadas em int8.
+
+Outros exemplos:
+
+```bash
+# Dez sementes independentes
+python run_experiment.py --seeds 10
+
+# Quantização em 4 bits
+python run_experiment.py --seeds 10 --bits 4
+
+# Agregação estadual a cada 7 dias
+python run_experiment.py --seeds 10 --K 7
+
+# Alterar o número de nós por célula
+python run_experiment.py --seeds 10 --nos_por_celula 12
+
+# Alterar a velocidade da frente do evento
+python run_experiment.py --seeds 10 --velocidade 1.5
+
+# Alterar a anomalia máxima de temperatura
+python run_experiment.py --seeds 10 --delta_t 4
+
+# Executar o cenário sintético antigo
+python run_experiment.py --cenario microrregioes --seeds 10
+
+# Usar outra planilha de calibração
+python run_experiment.py --dados caminho/arquivo.xlsx
+```
+
+Os principais parâmetros estão em:
+
+| Parâmetro | Descrição | Padrão |
+|---|---|---:|
+| `--cenario` | cenário `tailandia` ou `microrregioes` | `tailandia` |
+| `--dados` | planilha usada para calibrar o cenário | `dados/Dados_Tailandia.xlsx` |
+| `--nos_por_celula` | número de nós em cada célula | `8` |
+| `--dias` | duração total da simulação | `420` |
+| `--inicio_teste` | dia em que começa o período de teste | `300` |
+| `--velocidade` | velocidade da frente em km/dia | `2` |
+| `--delta_t` | aumento máximo de temperatura | `3` |
+| `--W` | tamanho da janela histórica em horas | `12` |
+| `--H` | horizonte da previsão em horas | `3` |
+| `--bits` | quantização das atualizações | `8` |
+| `--K` | intervalo da agregação estadual | `3` |
+| `--seeds` | quantidade de sementes | `5` |
+| `--tolerancia` | erro máximo considerado acerto em °C | `1` |
+| `--saida` | pasta dos resultados | `resultados` |
+
+## Executando a validação da calibração
+
+Para comparar o gerador com a série usada na calibração:
+
+```bash
+python figuras_calibracao.py
+```
+
+Essa rotina gera na pasta `resultados/`:
+
+- `calibracao.png`: ciclos reais e sintéticos;
+- `malha.png`: posição dos nós e chegada do evento;
+- `calibracao.csv`: comparação estatística;
+- `malha_nos.csv`: posição e perfil de cada nó.
+
+Para usar outra planilha:
+
+```bash
+python figuras_calibracao.py --dados caminho/arquivo.xlsx --saida resultados
+```
+
+## Estrutura dos arquivos
+
+| Caminho | Responsabilidade |
+|---|---|
+| `run_experiment.py` | executa o experimento e calcula os resultados |
+| `comparar.py` | compara diferentes execuções experimentais |
+| `figuras_calibracao.py` | valida e desenha a calibração da malha |
+| `curupira/data.py` | gera dados sintéticos, lê INMET e cria janelas |
+| `curupira/malha.py` | calibra a série e cria os nós da malha |
+| `curupira/model.py` | implementa a MLP em NumPy |
+| `curupira/drift.py` | implementa o detector Page-Hinkley |
+| `curupira/fl.py` | implementa agregação, severidade e quantização |
+| `dados/` | contém os dados de calibração |
+| `resultados/` | recebe os arquivos gerados pelo experimento |
+
+## Como a simulação funciona
+
+### 1. Preparação dos dados
+
+O período até `--inicio_teste` é usado para calcular a normalização e realizar o
+pré-treino. Cada série é transformada em amostras com:
+
+```text
+12 horas de temperatura e umidade
++seno e cosseno da hora
+= previsão da temperatura 3 horas depois
+```
+
+### 2. Pré-treino
+
+O modelo inicial é treinado sobre os dados normais anteriores ao período de teste.
+O erro normal de cada estação é registrado para estabelecer sua linha de base.
+
+### 3. Previsão e detecção
+
+A cada hora:
+
+1. a estação realiza uma previsão;
+2. o valor observado é conhecido;
+3. o erro é registrado;
+4. o Page-Hinkley recebe o erro absoluto;
+5. um alerta pode ser produzido.
+
+A avaliação é prequencial: o modelo é usado antes de observar o novo valor real.
+
+### 4. Atualização federada
+
+A cada dia, as atualizações locais podem ser enviadas ao gateway da célula.
+O gateway agrega os deltas das participantes e envia uma atualização difusa aos nós.
+
+A cada `K` dias, ou antecipadamente após uma nova região entrar em alerta, os
+modelos das células podem ser enviados ao servidor estadual.
+
+Na proposta completa:
+
+- somente estações em alerta participam;
+- células têm agregação ponderada pela severidade;
+- o servidor usa pesos regionais pela severidade;
+- os parâmetros são quantizados;
+- regiões ainda normais podem receber o modelo aprendido pelo epicentro.
+
+### 5. Severidade e peso
+
+A severidade de uma estação é:
+
+```text
+severidade = erro médio das últimas 24 horas / erro normal da estação
+```
+
+O peso usado na agregação é:
+
+```text
+peso = min(w_max, 1 + alpha × max(0, severidade - 1))
+```
+
+Com os valores padrão, o peso máximo é limitado a 4.
+
+## Estratégias comparadas
+
+| Estratégia | Descrição |
+|---|---|
+| `B1_estatico` | modelo treinado uma vez, sem atualizações |
+| `B2_local` | cada estação retreina isoladamente |
+| `B3_fedavg` | FedAvg plano, float32 |
+| `B4_hier` | FedAvg hierárquico clássico, pesos iguais |
+| `P_plano` | proposta sem hierarquia |
+| `P_uniforme` | hierarquia sem peso por severidade |
+| `P_float32` | hierarquia sem quantização |
+| `Proposta` | drift local + hierarquia + severidade + int8 |
+
+## Arquivos de saída
+
+Por padrão, a execução grava em `resultados/`:
 
 | Arquivo | Conteúdo |
 |---|---|
-| `resultados.csv` | todas as métricas, por semente e estratégia |
-| `resumo.csv` | média ± IC 95%, redução do RMSE e p-valor do Wilcoxon |
-| `por_microrregiao.csv` | RMSE médio por microrregião e estratégia |
-| `curva_rmse.png` | erro diário nas microrregiões do epicentro e nas vizinhas (figura para o artigo) |
+| `resultados.csv` | todas as métricas por semente e estratégia |
+| `resumo.csv` | média ± IC 95%, redução de RMSE e Wilcoxon |
+| `por_microrregiao.csv` | RMSE médio por região e estratégia |
+| `curva_rmse.png` | erro diário no epicentro e nas vizinhas |
 
-## 3. O que cada arquivo faz
+Principais métricas:
 
-| Arquivo | Papel | Liga com o projeto |
-|---|---|---|
-| `curupira/data.py` | gera dados de 6 microrregiões × 4 estações (ou lê o INMET) e monta as janelas (12 h → temperatura daqui a 3 h) | A1 |
-| `curupira/model.py` | MLP pequena (~1.300 parâmetros, 5 kB) em NumPy | A2, M1 |
-| `curupira/drift.py` | detector Page-Hinkley (leve, cabe no ESP32) | A4, M2 |
-| `curupira/fl.py` | agregação, peso por severidade e quantização int8/int4 | A5, M3, M4 |
-| `run_experiment.py` → `simular` | FL em dois níveis: microrregião (diário) e estado (a cada K dias ou quando uma microrregião entra em alerta) | A5 |
-| `run_experiment.py` | roda todas as estratégias e calcula as métricas | M1–M4 |
+- `acerto_evento_%`: previsões com erro dentro da tolerância durante o evento;
+- `rmse_epicentro_C`: RMSE na região inicial do evento;
+- `rmse_vizinhas_C`: RMSE nas regiões vizinhas;
+- `rmse_vizinhas_inicio_C`: RMSE nas primeiras horas de chegada do evento;
+- `rmse_fora_C`: RMSE nas regiões fora do evento;
+- `eventos_detectados_%`: percentual de nós detectados durante o evento;
+- `atraso_deteccao_h`: atraso mediano da detecção;
+- `kB_lora_up`: dados enviados por LoRa;
+- `kB_backhaul`: dados enviados ao servidor estadual.
 
-### Microrregiões do cenário sintético
+## Modelo
 
-| Microrregião (IBGE) | Papel no evento sintético |
-|---|---|
-| Santarém, Óbidos | epicentro (seca começa no dia 40, intensidade 100%) |
-| Itaituba, Altamira | vizinhas (começa ~10 dias depois, intensidade ~60%) |
-| Marabá, Belém | fora do evento |
+A implementação em `curupira/model.py` é uma MLP pequena em NumPy:
 
-> Os papéis são **hipotéticos**, só para testar o código. Com dados reais, eles saem da rotulagem dos eventos.
+- uma camada oculta ReLU;
+- 32 neurônios por padrão;
+- uma saída linear;
+- treino com Adam e MSE;
+- aproximadamente 1.300 parâmetros;
+- aproximadamente 5 kB em float32.
 
-### Como a simulação funciona, dia a dia
+Todos os parâmetros ficam em um único vetor. Isso simplifica cópia, agregação,
+quantização e transferência entre níveis da arquitetura.
 
-1. **Pré-treino:** FedAvg sobre os 300 dias "normais".
-2. **Teste:** a cada hora, cada estação **prevê e depois observa** o valor real (avaliação prequencial). O erro alimenta o detector de drift.
-3. **No fim de cada dia:**
-   - **Nível 1 (microrregião):** as estações mandam a atualização ao agregador da sua microrregião (LoRa).
-   - **Nível 2 (estado):** a cada K dias, ou assim que uma microrregião nova entra em alerta, os agregadores mandam o modelo regional ao servidor estadual (backhaul). O modelo estadual volta para as microrregiões sem alerta, que ficam **"pré-aquecidas"** caso o evento chegue até elas.
+## Usando dados reais do INMET
 
-| Estratégia | O que faz |
-|---|---|
-| `B1_estatico` | nunca atualiza |
-| `B2_local` | cada estação retreina sozinha |
-| `B3_fedavg` | FedAvg plano: todas as estações → estado, float32 |
-| `B4_hier` | FedAvg hierárquico clássico (pesos iguais, todas participam, float32) |
-| `P_plano` | proposta **sem** hierarquia |
-| `P_uniforme` | proposta hierárquica sem peso por severidade (H1) |
-| `P_float32` | proposta hierárquica sem quantização (H2) |
-| `Proposta` | só estações em alerta participam; peso por severidade nos dois níveis; int8 |
+É possível substituir o gerador sintético por observações históricas do INMET:
 
-**Severidade** = erro médio das últimas 24 h ÷ erro normal da estação. Peso = `min(4, 1 + 2·(sev − 1))`.
+1. Baixe os dados anuais das estações automáticas.
+2. Use `ler_inmet_csv()` em `curupira/data.py`.
+3. Concatene os anos em ordem cronológica.
+4. Mapeie cada estação à microrregião correspondente.
+5. Defina objetivamente as horas de início e fim dos eventos.
+6. Separe treino e teste pelo tempo.
 
-### Métricas principais
+O leitor utiliza o formato típico dos arquivos INMET: separador `;`, decimal `,`,
+codificação `latin-1` e oito linhas de metadados.
 
-| Coluna | Significado |
-|---|---|
-| `acerto_evento_%` / `acerto_fora_%` | % das previsões com erro de até 1 °C (mude com `--tolerancia 2`) — a "acurácia" do modelo |
-| `eventos_detectados_%` | % das estações atingidas cujo detector disparou durante o evento |
-| `rmse_epicentro_C` / `rmse_vizinhas_C` | erro durante o evento em cada grupo de microrregiões |
-| `rmse_vizinhas_inicio_C` | erro nas vizinhas nos primeiros ~10 dias de evento (mede o "aviso antecipado") |
-| `rmse_fora_C` | erro nas microrregiões fora do evento (a proposta não pode piorá-las) |
-| `kB_lora_up` / `kB_backhaul` | tráfego no rádio LoRa e entre gateways e o servidor |
+Exemplo conceitual:
 
-## 4. Usar dados reais do INMET
+```python
+estacoes = {
+    1: ler_inmet_csv("dados/estacao_1.csv"),
+    2: ler_inmet_csv("dados/estacao_2.csv"),
+}
 
-1. Baixe os arquivos anuais das estações automáticas do Pará em
-   https://portal.inmet.gov.br/dadoshistoricos (um ZIP por ano).
-2. Leia cada estação com `ler_inmet_csv()` em `curupira/data.py`, depois concatene os anos.
-   Confira os nomes das colunas com um arquivo real, porque eles mudam um pouco entre anos.
-3. Em `run_experiment.py → preparar()`, troque `gerar_microrregioes(...)` por:
-   `estacoes {id: DataFrame}`, `mr_de {id: microrregião}` (pela tabela de municípios do IBGE)
-   e `eventos {id: (início, fim)}`, com as janelas do evento (ex.: seca de set.–nov./2023)
-   definidas por um critério objetivo, como o percentil 95 de temperatura.
-4. Use **divisão temporal**: treino em 2015–2022, teste em 2023–2024. Nunca embaralhe dados do futuro no treino.
+mr_de = {
+    1: "Santarém",
+    2: "Óbidos",
+}
 
-## 5. Próximos passos para o artigo
+eventos = {
+    1: (inicio_horario, fim_horario),
+    2: (inicio_horario, fim_horario),
+}
+```
 
-| Etapa | O que fazer |
-|---|---|
-| Detector | comparar Page-Hinkley com ADWIN e KSWIN (`pip install river`, função `detector_river`) |
-| Sensibilidade | variar `--alpha`, `--w_max`, `--bits` (32, 8, 4, 2), `--K`, `--mistura`, `--dias_alerta` e `--estacoes_por_mr` |
-| Microrregiões | usar as 22 microrregiões do Pará (ou as 21 regiões imediatas do IBGE 2017) e justificar a escolha no artigo |
-| Flower | portar `treino_local` para um `flwr.client.NumPyClient` e `agregar` para uma `Strategy` própria |
-| TinyML | refazer o modelo em PyTorch/TensorFlow, converter para TFLite int8 e medir no ESP32-S3 (M1) |
-| Rede | levar o tamanho das mensagens (`kB_upload`) para o NS-3 (módulo LoRaWAN) e medir PDR e energia (M5) |
+Use uma divisão temporal, como treino em 2015–2022 e teste em 2023–2024. Não
+embaralhe registros futuros no conjunto de treino.
 
-### Sugestão de figuras e tabelas do artigo
+## Comparação entre experimentos
 
-1. Arquitetura (já está no projeto)
-2. RMSE diário no epicentro e nas vizinhas (`curva_rmse.png`)
-3. Mapa das microrregiões com o RMSE de cada uma (`por_microrregiao.csv`)
-4. Tabela de RMSE (epicentro, vizinhas, fora) × kB LoRa × kB backhaul, por estratégia
-5. Trade-off entre bits de quantização e RMSE (rodar com `--bits 32 8 4 2`)
-6. Atraso de detecção e falsos alarmes por detector
+Para comparar várias execuções:
 
-## 6. Reprodutibilidade
+```bash
+python comparar.py resultados_padrao resultados_longo resultados_mais_treino
+```
 
-- Toda execução usa sementes fixas (`--seeds N` roda as sementes 0 a N−1).
-- Salve o `resultados.csv` de cada experimento no repositório. Ele é a evidência (E05) do REO.
+O script calcula a redução de RMSE da proposta sobre o FedAvg, realiza o teste de
+Wilcoxon pareado quando existem pelo menos cinco sementes e grava:
+
+```text
+comparacao.csv
+```
+
+## Reprodutibilidade
+
+- cada semente é definida por `--seeds`;
+- as sementes usadas são `0, 1, ..., N-1`;
+- os resultados devem ser armazenados por experimento;
+- recomenda-se pelo menos cinco sementes para o teste de Wilcoxon;
+- mantenha os parâmetros usados em uma tabela ou arquivo de configuração.
