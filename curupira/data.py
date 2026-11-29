@@ -1,13 +1,15 @@
-"""Dados: gerador sintético com evento extremo (para testar o pipeline) e leitor de CSV do INMET.
+"""Dados: lista de variáveis, normalização e janelas; leitor de CSV do INMET;
+gerador do cenário antigo (6 microrregiões, 100% sintético).
 
-Cada estação vira um "nó", e os nós são agrupados por microrregião.
-Os dados são séries horárias com 3 variáveis:
-temperatura (°C), umidade relativa (%) e pressão (hPa).
+O cenário padrão (malha calibrada nos dados reais de Tailândia-PA) fica em curupira/malha.py.
 """
 import numpy as np
 import pandas as pd
 
-FEATURES = ["temp", "umid", "pressao"]
+# Ordem das variáveis de entrada (as ausentes num conjunto de dados são ignoradas).
+# Sensores do nó: DHT22 (temp, umid), barômetro (pressao), pluviômetro (chuva_mm),
+# sensor de chuva (sensor_chuva), umidade do solo (umid_solo), UV (uv), ENS160 (eco2, tvoc).
+FEATURES = ["temp", "umid", "pressao", "chuva_mm", "sensor_chuva", "umid_solo", "uv", "eco2", "tvoc"]
 
 
 # ---------------------------------------------------------------------------
@@ -119,17 +121,19 @@ def ler_inmet_csv(caminho):
 # 3) Janelas deslizantes: últimas W horas -> temperatura daqui a H horas
 # ---------------------------------------------------------------------------
 class Normalizador:
+    """Padroniza as variáveis presentes nos dados (temp sempre na 1ª coluna)."""
     def fit(self, dfs):
-        allv = np.concatenate([d[FEATURES].values for d in dfs])
+        self.cols = [c for c in FEATURES if c in dfs[0].columns]
+        allv = np.concatenate([d[self.cols].values for d in dfs])
         self.mu, self.sd = allv.mean(0), allv.std(0) + 1e-6
         return self
 
     def transform(self, df):
-        return (df[FEATURES].values - self.mu) / self.sd
+        return (df[self.cols].values - self.mu) / self.sd
 
 
-def janelas(df, norm, W=12, H=3):
-    """Monta X (W horas x 3 variáveis + seno/cosseno da hora) e y (temp. em t+H, normalizada)."""
+def janelas(df, norm, W=12, H=3, alvo="temp"):
+    """Monta X (W horas x variáveis + seno/cosseno da hora) e y (variável-alvo em t+H, normalizada)."""
     z = norm.transform(df)
     hora = df["hora"].values
     n = len(df) - W - H + 1
@@ -138,6 +142,6 @@ def janelas(df, norm, W=12, H=3):
     h_alvo = hora[W - 1 + H: W - 1 + H + n]
     Xh = np.stack([np.sin(2 * np.pi * h_alvo / 24), np.cos(2 * np.pi * h_alvo / 24)], 1)
     X = np.hstack([Xw, Xh]).astype(np.float32)
-    y = z[W - 1 + H: W - 1 + H + n, 0].astype(np.float32)
+    y = z[W - 1 + H: W - 1 + H + n, norm.cols.index(alvo)].astype(np.float32)
     t_alvo = np.arange(W - 1 + H, W - 1 + H + n)   # índice horário do valor previsto
     return X, y, t_alvo
