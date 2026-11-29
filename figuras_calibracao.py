@@ -21,6 +21,7 @@ real = c["serie_real"]
 est, ev, cel, papel, info = gerar_malha(c, seed=0)
 h_teste = 300 * 24
 
+<<<<<<< HEAD
 # comparação real × sintético: 28 dias dos 8 nós da célula Leste, na mesma época do ano
 # da série real (pico do período chuvoso, dias 46–74 da simulação ≈ abril–maio).
 # Os 4 perfis de microclima se compensam na média, como uma estação "típica".
@@ -28,6 +29,14 @@ nos_leste = info[info.celula == "Leste"].no.tolist()
 ini, fim = 46 * 24, 74 * 24
 sint = pd.concat([est[n].iloc[ini:fim].reset_index(drop=True) for n in nos_leste], ignore_index=True)
 uma = est[nos_leste[2]].iloc[ini:fim].reset_index(drop=True)   # 1 nó, para estatísticas de série
+=======
+# comparação real × sintético: 28 dias "normais" dos 8 nós da célula Leste
+# (os 4 perfis de microclima se compensam na média, como uma estação "típica")
+nos_leste = info[info.celula == "Leste"].no.tolist()
+ini = h_teste - 28 * 24
+sint = pd.concat([est[n].iloc[ini:h_teste].reset_index(drop=True) for n in nos_leste], ignore_index=True)
+uma = est[nos_leste[2]].iloc[ini:h_teste].reset_index(drop=True)   # 1 nó, para estatísticas de série
+>>>>>>> 0969afe35d5fe8189bc7910c572f3d76228c14db
 rh, sh = real["data"].dt.hour, sint["hora"]
 
 ac = lambda x, k: float(np.corrcoef(x[:-k], x[k:])[0, 1])
@@ -79,6 +88,7 @@ for _, r in nao.iterrows():
     ax.scatter(r.x_km, r.y_km, marker=marc[r.perfil], s=70, color="#DDE6EA", edgecolors="k", linewidths=.5, zorder=4)
 fig.tight_layout(); fig.savefig(f"{args.saida}/malha.png", dpi=140)
 print(f"Figuras salvas em {args.saida}/")
+<<<<<<< HEAD
 
 # todos os sensores de um nó do epicentro, antes e durante o evento (seca e chuva extrema)
 rot = {"temp": "Temperatura (°C)", "umid": "Umidade do ar (%)", "pressao": "Pressão (hPa)",
@@ -102,3 +112,5 @@ for ev_tipo in ["seca", "chuva_extrema"]:
     fig.suptitle(f"Todos os sensores (simulados) num nó do epicentro — evento: {titulo}", fontsize=12)
     fig.tight_layout(); fig.savefig(f"{args.saida}/sensores_{ev_tipo}.png", dpi=130)
 print("Figuras dos sensores salvas.")
+=======
+>>>>>>> 0969afe35d5fe8189bc7910c572f3d76228c14db

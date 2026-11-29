@@ -1,7 +1,14 @@
+<<<<<<< HEAD
 """Experimento principal do CURUPIRA (simulação) com aprendizado federado hierárquico.
 
 Cenário padrão (--cenario tailandia): malha microclimática calibrada na série real de
 uma estação em Tailândia-PA, com 3 células LoRa (Oeste, Centro, Leste) e uma frente de
+=======
+"""Experimento principal do CURUPIRA-FL (simulação) com aprendizado federado hierárquico.
+
+Cenário padrão (--cenario tailandia): malha microclimática calibrada na série real do
+DTPro em Tailândia-PA, com 3 células LoRa (Oeste, Centro, Leste) e uma frente de
+>>>>>>> 0969afe35d5fe8189bc7910c572f3d76228c14db
 calor/seca que se desloca de oeste para leste. Cenário antigo: --cenario microrregioes.
 
 Arquitetura em dois níveis:
@@ -54,7 +61,11 @@ def preparar(seed, args):
         estacoes, eventos, mr_de, papel, _ = gerar_malha(
             _CALIB[args.dados], nos_por_celula=args.nos_por_celula, dias=args.dias,
             inicio_teste=args.inicio_teste, seed=seed, velocidade_km_dia=args.velocidade,
+<<<<<<< HEAD
             delta_t=args.delta_t, evento=args.evento, variaveis=args.variaveis)
+=======
+            delta_t=args.delta_t)
+>>>>>>> 0969afe35d5fe8189bc7910c572f3d76228c14db
     else:
         estacoes, eventos, mr_de, papel = gerar_microrregioes(
             estacoes_por_mr=args.estacoes_por_mr, dias=args.dias, inicio_teste=args.inicio_teste, seed=seed)
@@ -245,16 +256,23 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--seeds", type=int, default=5)
     ap.add_argument("--cenario", choices=["tailandia", "microrregioes"], default="tailandia",
+<<<<<<< HEAD
                     help="tailandia = malha calibrada nos dados reais de Tailândia-PA; microrregioes = cenário antigo")
+=======
+                    help="tailandia = malha calibrada nos dados reais do DTPro; microrregioes = cenário antigo")
+>>>>>>> 0969afe35d5fe8189bc7910c572f3d76228c14db
     ap.add_argument("--dados", default="dados/Dados_Tailandia.xlsx", help="planilha real usada na calibração")
     ap.add_argument("--nos_por_celula", type=int, default=8)
     ap.add_argument("--velocidade", type=float, default=2.0, help="velocidade da frente do evento (km/dia)")
     ap.add_argument("--delta_t", type=float, default=3.0, help="anomalia máxima de temperatura do evento (°C)")
+<<<<<<< HEAD
     ap.add_argument("--evento", choices=["seca", "chuva_extrema"], default="seca",
                     help="seca = calor, ar seco e queimadas; chuva_extrema = chuvas fortes e solo saturado")
     ap.add_argument("--variaveis", choices=["todas", "basicas"], default="todas",
                     help="todas = todos os sensores do nó; basicas = só temperatura e umidade")
     ap.add_argument("--alvo", default="temp", help="variável a prever (temp, umid, umid_solo, ...)")
+=======
+>>>>>>> 0969afe35d5fe8189bc7910c572f3d76228c14db
     ap.add_argument("--estacoes_por_mr", type=int, default=4)
     ap.add_argument("--dias", type=int, default=420)
     ap.add_argument("--inicio_teste", type=int, default=300)
@@ -286,7 +304,10 @@ def main():
         modelo, theta0, ref = pre_treino(dados, h_teste, args, seed)
         if seed == 0:
             grupo = "células" if args.cenario == "tailandia" else "microrregiões"
+<<<<<<< HEAD
             print(f"Variáveis de entrada: {', '.join(norm.cols)}  |  alvo: {args.alvo}  |  evento: {args.evento}")
+=======
+>>>>>>> 0969afe35d5fe8189bc7910c572f3d76228c14db
             print(f"{len(dados)} estações em {len(papel)} {grupo}; modelo com {modelo.n_params} "
                   f"parâmetros ({modelo.n_params * 4 / 1024:.1f} kB em float32)")
         for est in ESTRATEGIAS:
