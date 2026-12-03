@@ -1,0 +1,4 @@
+microrregiao,papel,B1_estatico,B2_local,B3_fedavg,B4_hier,P_float32,P_hier,P_uniforme,Proposta
+Centro,vizinha,1.149,1.273,0.779,0.796,0.777,0.824,0.778,0.778
+Leste,fora,0.634,0.72,0.638,0.64,0.652,0.65,0.651,0.653
+Oeste,epicentro,1.386,1.266,1.012,1.008,0.884,0.906,0.895,0.889

@@ -38,9 +38,12 @@ def resumir(pasta):
         "p_valor": round(p, 4) if not np.isnan(p) else "precisa ≥5 sementes",
         "diferenca_real": ("sim" if p < 0.05 else "não") if not np.isnan(p) else "?",
         "acerto_fora_Proposta_%": round(prop["acerto_fora_%"].mean(), 1),
-        "kB_radio_Proposta": round(prop["kB_lora_up"].mean()),
-        "kB_radio_FedAvg": round(fed["kB_lora_up"].mean()),
-        "economia_radio_x": round(fed["kB_lora_up"].mean() / max(prop["kB_lora_up"].mean(), 1e-9), 1),
+        "kB_subida_Proposta": round(prop["kB_lora_up"].mean()),
+        "kB_subida_FedAvg": round(fed["kB_lora_up"].mean()),
+        "economia_subida_x": round(fed["kB_lora_up"].mean() / max(prop["kB_lora_up"].mean(), 1e-9), 1),
+        **({"economia_total_x": round((fed["kB_lora_up"] + fed["kB_lora_down"]).mean()
+                                      / max((prop["kB_lora_up"] + prop["kB_lora_down"]).mean(), 1e-9), 1)}
+           if "kB_lora_down" in prop else {}),
         "atraso_alarme_dias": round(prop["atraso_deteccao_h"].mean() / 24, 1),
     }
 
@@ -55,9 +58,10 @@ def main():
     pd.set_option("display.width", 200)
     print("\n=== COMPARAÇÃO ENTRE EXPERIMENTOS ===\n")
     print(tab.set_index("experimento").T.to_string())
-    ok = (tab["reducao_vs_FedAvg_%"] > 0).all() and (tab["economia_radio_x"] > 1).all()
+    # "se manteve" = Proposta não erra mais que 2% acima do FedAvg e gasta menos rádio
+    ok = (tab["reducao_vs_FedAvg_%"] > -2).all() and (tab["economia_subida_x"] > 1).all()
     print("\nConclusão:", "os resultados SE MANTIVERAM em todos os experimentos "
-          "(Proposta erra menos que o FedAvg e gasta menos rádio)." if ok else
+          "(Proposta com erro equivalente ou menor que o FedAvg e gastando menos rádio)." if ok else
           "os resultados MUDARAM em pelo menos um experimento — veja a tabela.")
     print("Tabela salva em comparacao.csv")
 

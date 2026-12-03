@@ -1,6 +1,6 @@
 # CURUPIRA
 
-**Aprendizado federado hierárquico e detecção de drift para previsão climática local
+**Aprendizado federado disparado por drift para previsão climática local
 durante eventos extremos em redes IoT de baixo custo.**
 
 Este repositório contém o simulador usado para avaliar o CURUPIRA.
@@ -37,7 +37,7 @@ O objetivo do CURUPIRA é fazer com que uma rede dessas estações:
 | **TinyML** | modelo de IA pequeno o bastante para um microcontrolador | prevê a temperatura das próximas 3 horas (rede neural de 1 camada oculta, ~3.600 parâmetros) |
 | **Detector Page-Hinkley** | teste estatístico de mudança em fluxo de dados | percebe quando o erro sobe e continua alto (drift) |
 | **Aprendizado federado (FL)** | treino colaborativo em que só o aprendizado (pesos) viaja, nunca os dados | junta o que cada nó aprendeu num modelo comum |
-| **FL hierárquico** | agregação em dois níveis | nível 1: gateway de cada célula LoRa; nível 2: servidor central |
+| **Agregação plana** | um único servidor faz a média de todos os nós em alerta | o conhecimento do epicentro chega no mesmo dia aos outros nós em alerta; o gateway LoRa só repassa as mensagens |
 | **Participação por drift** | só treina e envia quem está em alerta | economiza rádio e bateria dos nós em clima normal |
 | **Peso por severidade** | quem está mais afetado pesa mais na média | acelera o aprendizado do evento |
 | **Quantização int8** | compressão de 32 para 8 bits por número | mensagens 4× menores pelo LoRa |
@@ -56,9 +56,9 @@ flowchart TB
         B --> C["Malha simulada<br/>3 células × 8 nós + evento"]
     end
     subgraph F["2. CURUPIRA"]
-        N["Nó ESP32<br/>prevê e detecta drift"] -->|LoRa, int8| G["Gateway da célula<br/>nível 1: média diária"]
-        G --> S["Servidor<br/>nível 2: a cada K dias"]
-        S -->|modelo atualizado| N
+        N["Nó ESP32<br/>prevê e detecta drift"] -->|LoRa, int8| G["Gateway LoRa<br/>só repassa"]
+        G --> S["Servidor<br/>média diária dos nós em alerta"]
+        S -->|modelo atualizado, int8| N
     end
     subgraph AV["3. Avaliação"]
         E["Estratégias<br/>proposta, baselines, ablações"] --> M["Métricas<br/>acerto, erro, rádio, atraso"]
@@ -76,9 +76,9 @@ flowchart TB
     DT -->|não| Q["Fica quieto<br/>(só aceita modelo melhor)"]
     DT -->|sim| T["Entra em alerta<br/>treina com as últimas 72 h"]
     T --> Z["Comprime (int8)<br/>e envia pelo LoRa"]
-    Z --> G1["Gateway da célula<br/>média com peso por severidade"]
-    G1 --> G2["Servidor<br/>junta as células a cada K dias<br/>ou quando surge alerta novo"]
-    G2 --> V["Modelo atualizado<br/>volta aos nós"]
+    Z --> G1["Gateway LoRa<br/>repassa ao servidor"]
+    G1 --> G2["Servidor<br/>média de todos os nós em alerta<br/>com peso por severidade"]
+    G2 --> V["Modelo atualizado (int8)<br/>volta aos nós"]
     Q --> V
     V -->|dia seguinte| L
 ```
@@ -86,9 +86,9 @@ flowchart TB
 Resumo em texto:
 
 ```
-nó (ESP32) --LoRa, int8--> gateway da célula (nível 1) --backhaul--> servidor (nível 2)
-     ^                                                                     |
-     +------------------------- modelo atualizado -------------------------+
+nó (ESP32) --LoRa, int8--> gateway (só repassa) --> servidor (média dos nós em alerta)
+     ^                                                          |
+     +------------------ modelo atualizado (int8) ---------------+
 ```
 
 ---
@@ -188,9 +188,18 @@ Dentro de `simular()`, para cada dia:
 
 1. **por hora:** cada nó prevê, observa o valor real e passa o erro ao detector (`drift.PageHinkley`);
 2. **fim do dia:** os nós em alerta treinam (`fl.treino_local`) e comprimem (`fl.quantizar`);
-3. **nível 1:** o gateway da célula agrega (`fl.agregar` + `fl.peso_severidade`);
-4. **nível 2:** o servidor agrega as células a cada K dias ou quando uma célula nova entra em alerta;
-5. os nós recebem o modelo atualizado (os que estão fora de alerta só o adotam se ele errar menos).
+3. **agregação:** o servidor faz a média das atualizações de todos os nós em alerta, com peso por severidade (`fl.agregar` + `fl.peso_severidade`);
+4. os nós recebem o modelo atualizado (os que estão fora de alerta só o adotam se ele errar menos).
+
+Nas estratégias hierárquicas (`B4_hier` e `P_hier`), o passo 3 é feito em dois níveis: o
+gateway de cada célula faz a média dos seus nós todo dia, e o servidor junta as células a cada
+`--K` dias (ou quando uma célula nova entra em alerta).
+
+**Contabilidade da comunicação:** toda mensagem é quantizada antes de "viajar", e quem a
+recebe passa a usar exatamente a versão quantizada (subida e descida). A descida é contada
+para cada nó sempre que o modelo que ele recebe muda (nas estratégias hierárquicas, inclusive
+quando o servidor altera o modelo da célula). Não são simulados perda de pacotes, cabeçalhos
+de protocolo, latência ou energia.
 
 ### 5.2 Arquivos
 
@@ -214,10 +223,14 @@ Dentro de `simular()`, para cada dia:
 | `B2_local` | cada nó retreina sozinho | mostra o valor de aprender em grupo |
 | `B3_fedavg` | FedAvg clássico: todos os nós, todo dia, float32 | método de referência |
 | `B4_hier` | FedAvg hierárquico: células → servidor, float32 | referência hierárquica |
-| `P_plano` | proposta sem hierarquia | ablação: efeito da hierarquia |
-| `P_uniforme` | proposta sem peso por severidade | ablação: efeito do peso |
-| `P_float32` | proposta sem compressão | ablação: efeito da quantização |
-| `Proposta` | CURUPIRA completo | — |
+| `P_hier` | Proposta com hierarquia por células (versão anterior) | ablação: efeito da hierarquia |
+| `P_uniforme` | Proposta sem peso por severidade | ablação: efeito do peso |
+| `P_float32` | Proposta sem compressão | ablação: efeito da quantização |
+| `Proposta` | CURUPIRA: drift + só nós em alerta + peso por severidade + int8, agregação plana | — |
+
+> A Proposta era hierárquica nas versões anteriores. Em todos os testes, a versão plana
+> teve erro menor e gastou menos rádio, por isso passou a ser a Proposta; a hierárquica
+> continua avaliada como `P_hier`.
 
 ---
 
@@ -268,7 +281,7 @@ Use uma pasta diferente (`--saida`) para cada experimento, para não sobrescreve
 | `--dias` / `--inicio_teste` | total de dias / dias de treino (teste = diferença, mín. ~100) | 420 / 300 |
 | `--rodadas_pre` | rodadas do pré-treino federado | 15 |
 | `--ep` | épocas de treino local por rodada | 3 |
-| `--K` | dias entre rodadas do nível 2 | 3 |
+| `--K` | dias entre rodadas do nível 2 (só `B4_hier` e `P_hier`) | 3 |
 | `--bits` | bits da compressão | 8 |
 | `--tolerancia` | erro máximo (°C) para contar como acerto | 1,0 |
 | `--saida` | pasta dos resultados | resultados |
@@ -278,10 +291,12 @@ Use uma pasta diferente (`--saida`) para cada experimento, para não sobrescreve
 
 | Arquivo | Conteúdo |
 |---|---|
-| `resumo.csv` | média ± IC 95% por estratégia, redução do erro e p-valor (Wilcoxon) |
+| `config.json` | todos os parâmetros usados na execução e a data (para saber como cada pasta foi gerada) |
+| `config.json` | todos os parâmetros usados no experimento e a data da execução |
+| `resumo.csv` | média ± IC 95% (distribuição t) por estratégia, redução do erro, p-valores (Wilcoxon e Holm) |
 | `resultados.csv` | todas as métricas, semente por semente |
 | `por_microrregiao.csv` | erro médio por célula |
-| `curva_rmse.png` | erro diário no epicentro e na célula vizinha |
+| `curva_rmse.png` | erro diário no epicentro e na célula vizinha (média de todas as sementes; a faixa vai do mínimo ao máximo) |
 | `calibracao.png` / `calibracao.csv` | série real × simulada |
 | `malha.png` / `malha_nos.csv` | mapa dos nós e dia de chegada do evento |
 | `sensores_seca.png` / `sensores_chuva_extrema.png` | os 9 sensores de um nó antes e durante o evento |
@@ -293,19 +308,23 @@ Principais colunas do `resumo.csv`:
 | `acerto_evento_%` / `acerto_fora_%` | % das previsões com erro ≤ 1 °C, durante o evento / fora dele |
 | `rmse_epicentro_C`, `rmse_vizinhas_C`, `rmse_fora_C` | erro médio (°C) por grupo de nós |
 | `rmse_vizinhas_inicio_C` | erro na célula vizinha no início do evento |
-| `kB_lora_up` / `kB_backhaul` | tráfego pelo LoRa / entre gateways e servidor |
+| `kB_lora_up` / `kB_lora_down` / `kB_lora_total` | tráfego pelo LoRa: subida (nós → gateway), descida (gateway → nós) e total |
+| `kB_backhaul` | tráfego entre gateways e servidor nas estratégias hierárquicas (nas planas, o repasse do gateway não é contado) |
 | `atraso_deteccao_h` | horas até o detector disparar |
 | `eventos_detectados_%` | % dos nós atingidos em que o alarme disparou |
-| `falsos_alarmes` | alarmes fora do evento |
-| `p_wilcoxon_evento` | se a diferença para a Proposta é real (< 0,05) |
+| `falsos_alarmes` | alarmes antes do evento ou mais de 7 dias depois do fim dele (e todos os alarmes dos nós fora do evento) |
+| `p_wilcoxon_evento` | p-valor da comparação com a Proposta (erro durante o evento) |
+| `p_holm_evento` | o mesmo p-valor corrigido para várias comparações (Holm); **use este para afirmar diferença** (< 0,05) |
+| `vitorias_proposta` | em quantas sementes a Proposta errou menos que a estratégia |
+| `p_wilcoxon_fora` | se a Proposta muda o erro dos nós fora do evento |
 
 ### 6.5 Como avaliar os resultados
 
 1. **O drift existe?** `acerto_evento_%` do `B1_estatico` deve ser bem menor que o `acerto_fora_%`.
-2. **A proposta é melhor que o FedAvg?** Compare `Proposta` × `B3_fedavg` em `acerto_evento_%` e `rmse_evento_C`, e veja o `p_wilcoxon_evento` (< 0,05 = diferença real).
-3. **Economiza rádio?** Compare `kB_lora_up`.
-4. **Prejudica quem está fora?** Compare `rmse_fora_C` com o do `B1_estatico`.
-5. **Qual peça faz diferença?** Compare a `Proposta` com `P_plano`, `P_uniforme` e `P_float32`.
+2. **A proposta é melhor que o FedAvg?** Compare `Proposta` × `B3_fedavg` em `acerto_evento_%` e `rmse_evento_C`, e veja o `p_holm_evento` (< 0,05 = diferença real). Com 5 sementes, o menor p-valor possível do Wilcoxon é 0,0625: **use pelo menos 10 sementes**.
+3. **Economiza rádio?** Compare `kB_lora_total` (subida + descida) e também `kB_lora_up`.
+4. **Prejudica quem está fora?** Compare `rmse_fora_C` com o do `B1_estatico` e veja o `p_wilcoxon_fora`.
+5. **Qual peça faz diferença?** Compare a `Proposta` com `P_hier`, `P_uniforme` e `P_float32`.
 
 ---
 
@@ -318,4 +337,6 @@ Principais colunas do `resumo.csv`:
   com dados do INMET).
 - Uma série real cobrindo a transição do período chuvoso para o seco permitiria testar o
   método com um drift observado, e não simulado.
+- O modelo é quantizado só para a comunicação; a inferência continua em ponto flutuante
+  (a execução quantizada no microcontrolador não é simulada).
 - Reprodutibilidade: as sementes são fixas; guarde o `resultados.csv` de cada experimento.

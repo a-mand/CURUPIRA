@@ -131,6 +131,7 @@ class Normalizador:
     def transform(self, df):
         return (df[self.cols].values - self.mu) / self.sd
 
+
 def janelas(df, norm, W=12, H=3, alvo="temp"):
     """Monta X (W horas x variáveis + seno/cosseno da hora) e y (variável-alvo em t+H, normalizada)."""
     z = norm.transform(df)
