@@ -213,6 +213,7 @@ de protocolo, latência ou energia.
 | `run_experiment.py` | experimento completo e estatística |
 | `figuras_calibracao.py` | figuras: real × simulado, mapa da malha, todos os sensores |
 | `comparar.py` | compara pastas de resultados de experimentos diferentes |
+| `exportar_dados.py` | salva em CSV os dados gerados (uma linha por nó e por hora), para inspeção ou anexo |
 | `dados/Dados_Tailandia.xlsx` | série real usada na calibração |
 
 ### 5.3 Estratégias comparadas
@@ -263,6 +264,9 @@ python figuras_calibracao.py
 
 # comparar experimentos
 python comparar.py resultados r_chuva r_basicas
+
+# salvar em CSV os dados gerados (os mesmos que o experimento usa)
+python exportar_dados.py --seeds 0 1 2
 ```
 
 Use uma pasta diferente (`--saida`) para cada experimento, para não sobrescrever resultados.
@@ -295,11 +299,12 @@ Use uma pasta diferente (`--saida`) para cada experimento, para não sobrescreve
 | `config.json` | todos os parâmetros usados no experimento e a data da execução |
 | `resumo.csv` | média ± IC 95% (distribuição t) por estratégia, redução do erro, p-valores (Wilcoxon e Holm) |
 | `resultados.csv` | todas as métricas, semente por semente |
-| `por_microrregiao.csv` | erro médio por célula |
+| `por_celula.csv` | erro médio por célula |
 | `curva_rmse.png` | erro diário no epicentro e na célula vizinha (média de todas as sementes; a faixa vai do mínimo ao máximo) |
 | `calibracao.png` / `calibracao.csv` | série real × simulada |
 | `malha.png` / `malha_nos.csv` | mapa dos nós e dia de chegada do evento |
 | `sensores_seca.png` / `sensores_chuva_extrema.png` | os 9 sensores de um nó antes e durante o evento |
+| `dados_gerados/malha_seed{N}.csv` | (via `exportar_dados.py`) as séries de todos os nós, hora a hora, com célula, papel, período (treino/teste) e se o evento está ativo |
 
 Principais colunas do `resumo.csv`:
 
@@ -328,7 +333,46 @@ Principais colunas do `resumo.csv`:
 
 ---
 
-## 7. Limitações e próximos passos
+## 7. Resultados principais
+
+Experimento `r_seeds50r100/` (cenário padrão, seca; **50 sementes**, **100 rodadas** de
+pré-treino; configuração completa em `r_seeds50r100/config.json`):
+
+| Estratégia | Acerto no evento (erro ≤ 1 °C) | Erro no evento (°C) | Erro fora do evento (°C) | Rádio LoRa total (kB) |
+|---|---|---|---|---|
+| B1 estático | 71,5% | 1,277 | 0,634 | 0 |
+| B2 local | 74,4% | 1,273 | 0,720 | 0 |
+| B3 FedAvg | 78,7% | 0,904 | 0,638 | 80.663 |
+| B4 FedAvg hierárquico | 79,3% | 0,910 | 0,640 | 94.106 |
+| P_hier | 80,4% | 0,867 | 0,650 | 8.622 |
+| P_uniforme | 80,9% | 0,839 | 0,651 | 7.924 |
+| P_float32 | 81,1% | 0,833 | 0,652 | 31.436 |
+| **Proposta** | **81,2%** | **0,836** | 0,653 | **7.880** |
+
+Leitura:
+
+- **Contra o FedAvg:** a Proposta errou **7,5% menos** durante o evento (0,836 × 0,904 °C),
+  ganhando em **48 de 50** sementes (Wilcoxon pareado com correção de Holm, p < 0,001), e
+  transmitiu cerca de **10 vezes menos** dados pelo LoRa.
+- **Contra o modelo estático:** **34,5% menos** erro durante o evento.
+- **Hierarquia:** a variante hierárquica (`P_hier`) teve erro maior (0,867 °C; a Proposta
+  ganhou em 45 de 50 sementes) e mais tráfego; por isso a Proposta usa agregação plana.
+- **Quantização:** sem diferença de erro em relação à versão float32 (`P_float32`), com
+  ~4× menos tráfego.
+- **Peso por severidade:** sem efeito significativo (`P_uniforme`).
+- **Custos:** nos nós fora do evento, o erro foi ~3% maior que o do modelo estático
+  (0,653 × 0,634 °C); o detector levou em média ~151 h (~6 dias) para disparar.
+
+O experimento `r_plana_30_r100/` (30 sementes, 100 rodadas) confirma as mesmas conclusões
+(Proposta 0,833 °C × FedAvg 0,904 °C).
+
+> Todos os números são de **simulação calibrada em dados reais** (temperatura e umidade de
+> 28 dias de uma estação em Tailândia-PA); não incluem medições em hardware nem em enlace
+> LoRa real.
+
+---
+
+## 8. Limitações e próximos passos
 
 - Só temperatura e umidade são calibradas em dados reais; as outras 7 variáveis seguem
   hipóteses físicas e podem ser substituídas por calibrações reais em `curupira/malha.py`

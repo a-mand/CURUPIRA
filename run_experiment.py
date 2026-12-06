@@ -21,7 +21,7 @@ Estratégias comparadas (várias sementes):
 
 Uso:  python run_experiment.py --seeds 10
       python run_experiment.py --seeds 10 --bits 4
-Saídas em resultados/: resultados.csv, resumo.csv, por_microrregiao.csv, curva_rmse.png
+Saídas em resultados/: resultados.csv, resumo.csv, por_celula.csv, curva_rmse.png
 """
 import argparse, os, time
 import numpy as np
@@ -315,7 +315,7 @@ def main():
             reg, alarmes, lu, ld, bh = simular(est, dados, eventos, mr_de, h_teste, modelo, theta0, ref, args, seed)
             m, por_mr = metricas(reg, alarmes, eventos, mr_de, papel, h_teste, norm.sd_alvo, lu, ld, bh, args.tolerancia)
             linhas.append({"seed": seed, "estrategia": est, **m})
-            linhas_mr += [{"seed": seed, "estrategia": est, "microrregiao": k, "papel": papel[k], "rmse_C": v}
+            linhas_mr += [{"seed": seed, "estrategia": est, "grupo": k, "papel": papel[k], "rmse_C": v}
                           for k, v in por_mr.items()]
             # erro diário por grupo (para o gráfico com a média de todas as sementes)
             dfc = pd.DataFrame(reg, columns=["no", "hora", "erro"])
@@ -337,8 +337,8 @@ def main():
     res = pd.DataFrame(linhas)
     res.to_csv(f"{args.saida}/resultados.csv", index=False)
     pmr = pd.DataFrame(linhas_mr)
-    pmr.groupby(["microrregiao", "papel", "estrategia"])["rmse_C"].mean().unstack().round(3) \
-        .to_csv(f"{args.saida}/por_microrregiao.csv")
+    pmr.groupby(["grupo", "papel", "estrategia"])["rmse_C"].mean().unstack().round(3) \
+        .to_csv(f"{args.saida}/por_celula.csv")
 
     from scipy import stats
     cols = ["acerto_evento_%", "acerto_fora_%", "eventos_detectados_%", "rmse_evento_C", "rmse_epicentro_C",

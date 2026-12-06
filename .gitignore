@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.venv/
+dados_gerados/
+comparacao.csv
+.DS_Store

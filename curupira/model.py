@@ -1,7 +1,9 @@
 """Modelo TinyML: MLP pequena (1 camada oculta) implementada em NumPy.
 
-Pequena o bastante para caber num ESP32 (≈1.300 parâmetros). Os pesos ficam
-num único vetor, o que simplifica o aprendizado federado e a quantização.
+Com a configuração padrão (12 h × 9 variáveis + seno/cosseno da hora = 110 entradas,
+32 neurônios ocultos, 1 saída) tem 3.585 parâmetros (~14 kB em float32, ~3,6 kB em int8),
+pequena o bastante para um ESP32. Com --variaveis basicas (26 entradas) cai para 897.
+Os pesos ficam num único vetor, o que simplifica o aprendizado federado e a quantização.
 Para o artigo, dá para trocar por PyTorch/TensorFlow e exportar com TFLite Micro.
 """
 import numpy as np
